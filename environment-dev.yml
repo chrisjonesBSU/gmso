@@ -45,4 +45,3 @@ dependencies:
   - pip:
       - git+https://github.com/mosdef-hub/mbuild.git@develop
       - git+https://github.com/mosdef-hub/foyer.git@main
-      - git+https://github.com/mosdef-hub/forcefield-utilities.git@main

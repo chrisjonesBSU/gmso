@@ -596,9 +596,8 @@ class ForceField:
 
     @classmethod
     def xml_from_forcefield_utilities(cls, filename):
-        from forcefield_utilities.xml_loader import FoyerFFs, GMSOFFs
-
         from gmso.exceptions import ForceFieldParseError
+        from gmso.forcefield_xml import FoyerFFs, GMSOFFs
 
         try:
             loader = GMSOFFs()

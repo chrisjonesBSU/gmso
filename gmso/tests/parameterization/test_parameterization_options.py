@@ -2,7 +2,6 @@ import itertools
 import random
 from copy import deepcopy
 
-import forcefield_utilities as ffutils
 import mbuild as mb
 import pytest
 from foyer.exceptions import FoyerError
@@ -11,6 +10,7 @@ import gmso
 from gmso.core.forcefield import ForceField
 from gmso.core.topology import Topology
 from gmso.external.convert_mbuild import from_mbuild
+from gmso.forcefield_xml import FoyerFFs
 from gmso.parameterization.parameterize import apply
 from gmso.parameterization.topology_parameterizer import ParameterizationError
 from gmso.tests.parameterization.parameterization_base_test import (
@@ -42,7 +42,7 @@ class TestParameterizationOptions(ParameterizationBaseTest):
 
     def test_populating_member_types(self, ethane):
         ethane.identify_connections()
-        opls = ffutils.FoyerFFs().load(ffname="oplsaa").to_gmso_ff()
+        opls = FoyerFFs().load(ffname="oplsaa").to_gmso_ff()
         apply(top=ethane, forcefields=opls, remove_untyped=True)
         for connection in ethane.connections:
             connection_type = connection.connection_type
@@ -54,8 +54,8 @@ class TestParameterizationOptions(ParameterizationBaseTest):
                 )
 
     def test_different_ffs_apply(self, ethane_methane_top):
-        opls = ffutils.FoyerFFs().load(ffname="oplsaa").to_gmso_ff()
-        opls_copy = ffutils.FoyerFFs().load(ffname="oplsaa").to_gmso_ff()
+        opls = FoyerFFs().load(ffname="oplsaa").to_gmso_ff()
+        opls_copy = FoyerFFs().load(ffname="oplsaa").to_gmso_ff()
         opls_copy.scaling_factors = {
             "nonBonded14Scale": 1.2,
             "electrostatics14Scale": 1.5,

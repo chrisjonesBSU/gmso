@@ -16,7 +16,6 @@ dependencies:
   - mbuild>=1
   - setuptools
   - foyer>=1
-  - forcefield-utilities
   - pip
   - pip:
     - sphinx >= 8.1

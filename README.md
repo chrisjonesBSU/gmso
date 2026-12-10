@@ -17,15 +17,15 @@ To learn more, get started, or contribute, check out our [Documentation](https:/
 This is an example using `mBuild` and `Foyer` to build a `GMSO` topology and write out to [`LAMMPS`](https://docs.lammps.org/).
 ```python
 import foyer
-import forcefield_utilities as ffutils
 from mbuild.lib.molecules import Ethane
 from gmso.external.convert_mbuild import from_mbuild
 from gmso.parameterization import apply
 from gmso.formats.lammpsdata import write_lammpsdata
+from gmso.forcefield_xml import FoyerFFs
 
 # Start with a mBuild compound
 mb_ethane = Ethane()
-oplsaa = ffutils.FoyerFFs().load("oplsaa").to_gmso_ff()
+oplsaa = FoyerFFs().load("oplsaa").to_gmso_ff()
 # atomtype the system with foyer, and convert the resulting structure to a topology
 gmso_ethane = from_mbuild(mb_ethane)
 apply(top=gmso_ethane, forcefields=oplsaa, identify_connections=True)

@@ -9,7 +9,7 @@ from gmso.utils.decorators import deprecate_function
 
 
 @deprecate_function(
-    "The `from_foyer_xml` method will be deprecated soon. Please use the package `forcefield-utilities.FoyerFFs`."
+    "The `from_foyer_xml` method will be deprecated soon. Please use `gmso.forcefield_xml.FoyerFFs`."
 )
 def from_foyer_xml(foyer_xml, gmso_xml=None, overwrite=False, validate_foyer=False):
     """Convert a foyer XML to a gmso XML.

@@ -12,5 +12,6 @@ Documentation is generated from docstrings in the source code.
    core_classes
    formats
    external
+   forcefield_xml
    parameterization
    utils

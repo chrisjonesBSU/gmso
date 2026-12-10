@@ -2,13 +2,13 @@ import foyer
 import mbuild as mb
 import pytest
 import unyt as u
-from forcefield_utilities.xml_loader import FoyerFFs
 from mbuild.lib.molecules import Ethane, Methane
 
 from gmso import ForceField, Topology
 from gmso.core.atom import Atom
 from gmso.core.bond import Bond
 from gmso.external.convert_mbuild import from_mbuild
+from gmso.forcefield_xml import FoyerFFs
 from gmso.tests.base_test import BaseTest
 from gmso.tests.utils import get_path
 
