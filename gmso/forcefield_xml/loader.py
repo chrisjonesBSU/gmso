@@ -1,19 +1,106 @@
 import abc
+import functools
+import importlib.util
+from importlib.resources import files
 from pathlib import Path
 from typing import ClassVar
 
 from lxml import etree
 
-from gmso.forcefield_xml.foyer_schema import ForceField as FoyerForceField
-from gmso.forcefield_xml.gmso_schema import ForceField as GMSOForceField
-from gmso.forcefield_xml.utils import (
-    call_on_import,
-    deprecate_kwargs,
-    get_package_file_path,
-)
+from gmso.exceptions import ForceFieldParseError
+from gmso.forcefield_xml._foyer_schema import ForceField as FoyerForceField
+from gmso.forcefield_xml._gmso_schema import ForceField as GMSOForceField
 from gmso.utils.ff_utils import _validate_schema as validate_gmso_schema
+from gmso.utils.ff_utils import validate
 
 custom_forcefields = {}
+
+FOYER_XML_UNITS = {
+    "energy": "kJ",
+    "distance": "nm",
+    "mass": "amu",
+    "charge": "elementary_charge",
+}
+
+
+@functools.cache
+def _register_gaff():
+    """Register antefoyer's GAFF XML as "gaff" if antefoyer is installed."""
+    if "gaff" in custom_forcefields or importlib.util.find_spec("antefoyer") is None:
+        return
+    custom_forcefields["gaff"] = str(files("antefoyer") / "xml" / "gaff.xml")
+
+
+def _foyer_forcefield_path(name):
+    return Path(str(files("foyer") / "forcefields" / "xml" / f"{name}.xml"))
+
+
+def load_forcefield_xml(xml_loc, strict=False, greedy=True):
+    """Load a Foyer or GMSO forcefield XML file as a gmso.ForceField.
+
+    A file whose root has an ``FFMetaData`` child is read as GMSO XML and
+    validated; any other file is read as Foyer XML in kJ, nm, amu and
+    elementary charge.
+
+    Parameters
+    ----------
+    xml_loc : str or pathlib.Path
+        Path to a ``.xml`` file, a name registered with
+        ``register_custom_forcefield``, or the name of a forcefield bundled
+        with Foyer, such as ``"oplsaa"``.
+    strict : bool, default=False
+        For GMSO XML, also check that every atom type or class used by a
+        bonded type is defined in ``AtomTypes``.
+    greedy : bool, default=True
+        For GMSO XML in strict mode, stop at the first missing atom type.
+
+    Returns
+    -------
+    gmso.ForceField
+
+    Raises
+    ------
+    FileNotFoundError
+        If ``xml_loc`` is not an existing XML file or a known forcefield name.
+    ForceFieldParseError
+        If the XML cannot be parsed into a forcefield.
+    MissingAtomTypesError
+        If ``strict`` is True and a GMSO XML bonded type uses an undefined atom
+        type or class.
+    """
+    _register_gaff()
+    path = Path(xml_loc)
+    if path.suffix != ".xml":
+        name = str(xml_loc)
+        if name in custom_forcefields:
+            path = Path(custom_forcefields[name])
+        elif importlib.util.find_spec("foyer") is not None:
+            path = _foyer_forcefield_path(name)
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"{xml_loc} is not an XML file, a registered forcefield name, "
+            "or a forcefield bundled with Foyer."
+        )
+
+    try:
+        ff_etree = etree.parse(path)
+    except etree.XMLSyntaxError as e:
+        raise ForceFieldParseError(f"{path} is not valid XML: {e}") from e
+    root = ff_etree.getroot()
+    is_gmso_xml = root.find("FFMetaData") is not None
+    if is_gmso_xml:
+        validate(ff_etree, strict=strict, greedy=greedy)
+
+    try:
+        if is_gmso_xml:
+            return GMSOForceField.load_from_etree(root).to_gmso_ff()
+        ff = FoyerForceField.load_from_etree(root).to_gmso_ff()
+    except (IndexError, KeyError, ValueError) as e:
+        raise ForceFieldParseError(
+            f"Could not read {path} as a forcefield: {e!r}"
+        ) from e
+    ff.units = dict(FOYER_XML_UNITS)
+    return ff
 
 
 class XMLLoader:
@@ -55,38 +142,30 @@ class XMLLoader:
         return NotImplemented
 
     @classmethod
-    @deprecate_kwargs(deprecated_kwargs={"rel_to_module"})
-    def get_ff(
-        cls, ffname: str | Path, rel_to_module: bool = False
-    ) -> FoyerForceField | GMSOForceField:
+    def get_ff(cls, ffname: str | Path) -> FoyerForceField | GMSOForceField:
         """Load and directly return the forcefield xml from Foyer or a path.
         Parameters
         __________
         ffname : str, pathlib.Path
             Name of forcefield to load or path of the foyer XML file
-        rel_to_module : bool, optional default=False
-            Deprecated, has no effect
 
         Returns
         _______
-        ff : gmso.forcefield_xml.foyer_schema.Forcefield
+        ff : the parsed Foyer or GMSO forcefield XML model
         """
         loader = cls()
         return loader.load(ffname)
 
-    @deprecate_kwargs(deprecated_kwargs={"rel_to_module"})
-    def load(self, ffname, rel_to_module=False) -> FoyerForceField | GMSOForceField:
+    def load(self, ffname) -> FoyerForceField | GMSOForceField:
         """Load and return the forcefield xml from Foyer or a path.
         Parameters
         __________
         ffname : str, pathlib.Path
               Name of forcefield to load or path of the foyer XML file. This is how the loaded forcefield can be accessed.
-        rel_to_module : bool, optional default=False
-             Deprecated, has no effect
 
         Returns
         ______
-        ff : gmso.forcefield_xml.foyer_schema.Forcefield or gmso.forcefield_xml.gmso_schema.Forcefield
+        ff : the parsed Foyer or GMSO forcefield XML model
 
         Notes
         -----
@@ -109,6 +188,7 @@ class XMLLoader:
         This method caches the loaded forcefields by name, please use the clear_cache method
         if you changed the forcefield XML file. This might be especially relavent when using from a jupyter notebook.
         """
+        _register_gaff()
         if ffname in self.loaded_ffs and ffname not in self.overwritten_custom_ffs:
             return self.loaded_ffs[ffname]
 
@@ -117,13 +197,14 @@ class XMLLoader:
         if ffname in custom_forcefields:
             self.loaded_ffs[ffname] = self.load_xml(xml_path=custom_forcefields[ffname])
             self.overwritten_custom_ffs.discard(ffname)
-            return self.loaded_ffs[ff_path.name]
+            return self.loaded_ffs[ffname]
 
         if self._is_xml(ff_path):
             self.loaded_ffs[ff_path.stem] = self.load_xml(xml_path=ff_path.resolve())
         elif self.search_foyer:
-            xml_path = get_package_file_path("foyer", f"forcefields/xml/{ffname}.xml")
-            self.loaded_ffs[ff_path.stem] = self.load_xml(xml_path)
+            self.loaded_ffs[ff_path.stem] = self.load_xml(
+                _foyer_forcefield_path(ffname)
+            )
         else:
             raise FileNotFoundError(
                 f"{ffname} not found, it isn't registered forcefiled name or a XML file."
@@ -202,15 +283,3 @@ class GMSOFFs(XMLLoader):
             validate_gmso_schema(ff_etree)
             root = ff_etree.getroot()
             return GMSOForceField.load_from_etree(root)
-
-
-@call_on_import
-def register_gaff():
-    """Include GAFF as part of FoyerFFs if antefoyer is installed locally."""
-    try:
-        import importlib
-
-        importlib.import_module("antefoyer")
-    except ImportError:
-        return
-    custom_forcefields["gaff"] = get_package_file_path("antefoyer", "xml/gaff.xml")

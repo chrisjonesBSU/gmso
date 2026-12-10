@@ -1,4 +1,3 @@
-import lxml
 import pytest
 import unyt as u
 from sympy import sympify
@@ -9,11 +8,11 @@ from gmso.core.improper_type import ImproperType
 from gmso.exceptions import (
     ForceFieldError,
     ForceFieldParseError,
-    GMSOError,
     MissingAtomTypesError,
 )
 from gmso.tests.base_test import BaseTest
 from gmso.tests.utils import allclose_units_mixed, get_path
+from gmso.utils.io import get_fn
 
 
 class TestForceField(BaseTest):
@@ -194,7 +193,7 @@ class TestForceField(BaseTest):
         )
 
     def test_ff_VitualSiteTypes_from_xml(self):
-        ff = ForceField(get_path("ff-example0.xml"), backend="gmso")
+        ff = ForceField(get_path("ff-example0.xml"))
         assert len(ff.virtual_types) == 1
         assert "Xe" in ff.virtual_types
 
@@ -242,7 +241,7 @@ class TestForceField(BaseTest):
         assert ff.pairpotential_types["Xe~Xe"].member_types == ("Xe", "Xe")
 
     def test_ff_charmm_xml(self):
-        charm_ff = ForceField(get_path("trimmed_charmm.xml"), backend="ffutils")
+        charm_ff = ForceField(get_path("trimmed_charmm.xml"))
 
         assert charm_ff.name == "topologyCharmm"
         assert "*~CS~SS~*" in charm_ff.dihedral_types
@@ -267,15 +266,12 @@ class TestForceField(BaseTest):
         )
 
     def test_non_unique_params(self):
-        # TODO: this should throw this error from forcefield-utilties, but currently does not.
-        # with pytest.raises(DocumentInvalid):
-        #    ForceField(get_path("ff-example-nonunique-params.xml"))
-        pass
+        with pytest.raises(ForceFieldParseError):
+            ForceField(get_path("ff-example-nonunique-params.xml"))
 
     def test_missing_params(self):
-        # TODO: raise same error if backend loader is forcefield-utilities
         with pytest.raises(ForceFieldParseError):
-            ForceField(get_path("ff-example-missing-parameter.xml"), backend="gmso")
+            ForceField(get_path("ff-example-missing-parameter.xml"))
 
     def test_elementary_charge_to_coulomb(self, ff):
         elementary_charge = ff.atom_types["Li"].charge.to(u.elementary_charge)
@@ -293,40 +289,6 @@ class TestForceField(BaseTest):
         assert ff.dihedral_types["NH2~CT1~C~O"].parameters["delta"] == u.unyt_quantity(
             0.0, "degree"
         )
-
-    def test_ff_from_etree(self):
-        # TODO: load using backend forcefield-utilities from etree
-        ff_etree = lxml.etree.parse(get_path("opls_charmm_buck.xml"))
-        ff = ForceField(ff_etree, backend="gmso")
-        assert ff
-
-    def test_ff_from_etree_iterable(self):
-        # TODO: load using backend forcefield-utilities from etree
-        ff_etrees = [
-            lxml.etree.parse(get_path("opls_charmm_buck.xml")),
-            lxml.etree.parse(get_path("trimmed_charmm.xml")),
-        ]
-        ff = ForceField(ff_etrees, backend="gmso")
-        assert ff
-
-    def test_ff_mixed_type_error(self):
-        with pytest.raises(TypeError):
-            ForceField([5, "20"])
-
-    def test_named_potential_groups(self):
-        # TODO: get potential groups using backend forcefield-utilities
-        named_groups_ff = ForceField(get_path("ff-example1.xml"), backend="gmso")
-        assert named_groups_ff.potential_groups["BuckinghamPotential"]
-        assert (
-            named_groups_ff.angle_types["Xe~Xe~Xe"]
-            in named_groups_ff.potential_groups["HarmonicAngle"].values()
-        )
-        assert len(named_groups_ff.potential_groups["BuckinghamPotential"]) == 3
-        assert len(named_groups_ff.potential_groups["HarmonicBond"]) == 2
-        assert len(named_groups_ff.potential_groups["HarmonicAngle"]) == 2
-        assert len(named_groups_ff.potential_groups["PeriodicProper"]) == 2
-        assert len(named_groups_ff.potential_groups["RBProper"]) == 1
-        assert len(named_groups_ff.potential_groups["LJ"]) == 1
 
     def test_potential_types_by_expression(self, named_groups_ff):
         atom_types_grouped_by_expression = (
@@ -366,15 +328,18 @@ class TestForceField(BaseTest):
         with pytest.raises(MissingAtomTypesError):
             ForceField(
                 get_path(filename=get_path("ff_missing_atom_types.xml")),
-                backend="gmso",
+                strict=True,
             )
 
     def test_forcefield_missing_atom_types_non_strict(self):
         ForceField(
             get_path(filename=get_path("ff_missing_atom_types.xml")),
             strict=False,
-            backend="gmso",
         )
+
+    def test_strict_validation_reads_combined_member_attributes(self):
+        ff = ForceField(get_fn("gmso_xmls/test_molecules/carbon.xml"), strict=True)
+        assert "C~C" in ff.bond_types
 
     def test_forcefeld_get_potential_atom_type(self, opls_ethane_foyer):
         at = opls_ethane_foyer.get_potential("atom_type", key=["opls_135"])
@@ -519,7 +484,7 @@ class TestForceField(BaseTest):
         )
 
     def test_forcefield_get_parameters_virtual_type(self):
-        ff = ForceField(get_path("ff-example0.xml"), backend="gmso")
+        ff = ForceField(get_path("ff-example0.xml"))
         params = ff.get_parameters("virtual_type", key=["Xe"])
 
         assert allclose_units_mixed(
@@ -569,7 +534,7 @@ class TestForceField(BaseTest):
         )
 
     def test_get_virtual_type_missing(self, caplog):
-        ff = ForceField(get_path("ff-example0.xml"), backend="gmso")
+        ff = ForceField(get_path("ff-example0.xml"))
         assert ff._get_virtual_type(["Missing"]) is None
 
         match = ff._get_virtual_type(["Xe"])
@@ -639,22 +604,6 @@ class TestForceField(BaseTest):
             params = dih_with_list.get_parameters()
             assert u.allclose_units(params["theta_0"], [25, 32] * u.radian)
             assert u.allclose_units(params["k"], [38, 45] * u.kJ / u.mol)
-
-    def test_deprecated_gmso(self):
-        with pytest.warns(DeprecationWarning):
-            ForceField(get_path("ff-example0.xml"), backend="gmso")
-
-    def test_not_supoprted_backend(self, opls_ethane_foyer):
-        # Unsupported ff parser backend
-        with pytest.raises(GMSOError):
-            ForceField(get_path("ff-example0.xml"), backend="bogus")
-
-        # Unsupported ff writer backend
-        with pytest.raises(NotImplementedError):
-            opls_ethane_foyer.to_xml("test_xml_writer.xml", backend="ffutils")
-
-        with pytest.raises(GMSOError):
-            opls_ethane_foyer.to_xml("test_xml_writer.xml", backend="bogus")
 
     def test_ff_numpy(self, ff_numpy):
         assert len(ff_numpy.atom_types) == 3

@@ -1,7 +1,7 @@
 import pytest
 
 from gmso.forcefield_xml import FoyerFFs
-from gmso.forcefield_xml.foyer_schema import PeriodicProper, RBProper
+from gmso.forcefield_xml._foyer_schema import PeriodicProper, RBProper
 from gmso.tests.forcefield_xml.base_test import BaseTest
 
 

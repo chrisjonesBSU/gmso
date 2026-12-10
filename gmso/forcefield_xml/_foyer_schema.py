@@ -3,6 +3,7 @@ import re
 import warnings
 from typing import Any, ClassVar
 
+import unyt as u
 from pydantic import BaseModel, ConfigDict, Field
 
 from gmso.core.angle_type import AngleType
@@ -11,7 +12,6 @@ from gmso.core.bond_type import BondType
 from gmso.core.dihedral_type import DihedralType
 from gmso.core.forcefield import ForceField as GMSOForceField
 from gmso.core.improper_type import ImproperType
-from gmso.forcefield_xml.parameters_transformer import ParametersTransformer
 from gmso.lib.potential_templates import (
     PotentialTemplateLibrary,
 )
@@ -22,6 +22,37 @@ __all__ = ["ForceField"]
 GMSO_FF_WILDCARD = "*"
 
 loaders = {}
+
+_PARAMETER_UNITS = {
+    "LennardJonesPotential": {
+        "epsilon": ("epsilon", u.kJ / u.mol),
+        "sigma": ("sigma", u.nm),
+    },
+    "HarmonicBondPotential": {
+        "k": ("k", u.kJ / u.nm**2 / u.mol),
+        "r_eq": ("length", u.nm),
+    },
+    "HarmonicAnglePotential": {
+        "k": ("k", u.kJ / u.radian**2 / u.mol),
+        "theta_eq": ("angle", u.radian),
+    },
+    "RyckaertBellemansTorsionPotential": {
+        f"c{i}": (f"c{i}", u.kJ / u.mol) for i in range(6)
+    },
+    "PeriodicTorsionPotential": {
+        "k": ("k", u.kJ / u.mol),
+        "phi_eq": ("phase", u.radian),
+        "n": ("periodicity", u.dimensionless),
+    },
+}
+
+
+def _to_gmso_parameters(template_name, foyer_parameters):
+    """Rename Foyer XML parameters to the GMSO template's names and attach units."""
+    return {
+        gmso_name: foyer_parameters[foyer_name] * unit
+        for gmso_name, (foyer_name, unit) in _PARAMETER_UNITS[template_name].items()
+    }
 
 
 class registers_loader:
@@ -135,9 +166,7 @@ class HarmonicBondForce(ForceFieldChild):
         template = PotentialTemplateLibrary()[self.gmso_template]
         potentials = {"bond_types": {}}
         for child in self.children:
-            parameters = ParametersTransformer.transform(
-                self.gmso_template, child.parameters()
-            )
+            parameters = _to_gmso_parameters(self.gmso_template, child.parameters())
             gmso_bond_type = BondType.from_template(template, parameters)
 
             if child.class1 and child.class2:
@@ -211,9 +240,7 @@ class HarmonicAngleForce(ForceFieldChild):
         template = PotentialTemplateLibrary()[self.gmso_template]
         potentials = {"angle_types": {}}
         for child in self.children:
-            parameters = ParametersTransformer.transform(
-                self.gmso_template, child.parameters()
-            )
+            parameters = _to_gmso_parameters(self.gmso_template, child.parameters())
             gmso_angle_type = AngleType.from_template(template, parameters)
 
             if child.class1 and child.class2 and child.class3:
@@ -316,9 +343,7 @@ class RBTorsionForce(ForceFieldChild):
                 Creator = ImproperType
                 potential_dict = potentials["improper_types"]
 
-            parameters = ParametersTransformer.transform(
-                self.gmso_template, child.parameters()
-            )
+            parameters = _to_gmso_parameters(self.gmso_template, child.parameters())
             gmso_di_im_type = Creator.from_template(template, parameters)
 
             classes = [child.class1, child.class2, child.class3, child.class4]
@@ -450,9 +475,7 @@ class PeriodicTorsionForce(ForceFieldChild):
                 Creator = ImproperType
                 potential_dict = potentials["improper_types"]
 
-            parameters = ParametersTransformer.transform(
-                self.gmso_template, child.parameters()
-            )
+            parameters = _to_gmso_parameters(self.gmso_template, child.parameters())
             gmso_di_im_type = Creator.from_template(template, parameters)
 
             classes = [child.class1, child.class2, child.class3, child.class4]
@@ -506,9 +529,7 @@ class NonBondedForce(ForceFieldChild):
             atom_name_to_class_map[type_.name] = type_
 
         for child in self.children:
-            parameters = ParametersTransformer.transform(
-                self.gmso_template, child.parameters()
-            )
+            parameters = _to_gmso_parameters(self.gmso_template, child.parameters())
             gmso_atom_type = AtomType.from_template(template, parameters)
             # ToDO: Add Missing Properties
             foyer_atomtype = atom_name_to_class_map[child.atom_type]

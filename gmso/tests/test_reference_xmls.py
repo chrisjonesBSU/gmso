@@ -5,6 +5,7 @@ import unyt as u
 from unyt.testing import assert_allclose_units
 
 from gmso.core.forcefield import ForceField
+from gmso.exceptions import ForceFieldParseError
 from gmso.lib.potential_templates import PotentialTemplateLibrary
 from gmso.tests.base_test import BaseTest
 from gmso.tests.utils import get_path
@@ -547,9 +548,8 @@ class TestForceFieldFromXML(BaseTest):
         )
 
     def test_error_duplicated_types(self):
-        with pytest.raises(ValueError) as e:
+        with pytest.raises(
+            ForceFieldParseError,
+            match="Duplicate identifier found for DihedralTypes: CT~CT~CT~HC",
+        ):
             ForceField(get_path("ff-nonunique-dihedral.xml"))
-            assert (
-                e
-                == "Duplicate identifier found for DihedralTypes: ('CT', 'CT', 'CT', 'HC')"
-            )

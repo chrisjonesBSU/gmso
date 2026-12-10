@@ -17,6 +17,11 @@ register a custom forcefield XML.
    :local:
    :depth: 2
 
+load_forcefield_xml
+-------------------
+
+.. autofunction:: gmso.forcefield_xml.load_forcefield_xml
+
 FoyerFFs
 --------
 

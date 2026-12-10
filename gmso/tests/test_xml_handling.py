@@ -4,6 +4,7 @@ import os
 import pytest
 
 from gmso.core.forcefield import ForceField
+from gmso.exceptions import ForceFieldParseError
 from gmso.tests.base_test import BaseTest
 from gmso.tests.utils import get_path
 from gmso.utils.io import get_fn
@@ -73,22 +74,17 @@ class TestXMLHandling(BaseTest):
         """Validate xml from a typed topology matches loaded xmls."""
 
     @pytest.mark.parametrize("xml", TEST_XMLS)
-    def test_load__direct_from_forcefield_utilities(self, xml):
-        """Validate loaded xmls from ff-utils match original file."""
+    def test_load_xml(self, xml):
+        """Validate each reference xml loads as a ForceField."""
         ff = ForceField(xml)
         assert isinstance(ff, ForceField)
 
     @pytest.mark.parametrize("xml", TEST_XMLS)
-    def test_ffutils_backend(self, xml):
-        ff1 = ForceField(xml)
-        assert isinstance(ff1, ForceField)
-
-    @pytest.mark.parametrize("xml", TEST_XMLS)
-    def test_load_write_xmls_gmso_backend(self, xml):
+    def test_load_write_xmls(self, xml):
         """Validate loaded xmls written out match original file."""
         if "tip5p" in xml:  # TODO: Write back both M4 and M5 sites.
             return
-        ff1 = ForceField(xml, "forcefield_utilities")
+        ff1 = ForceField(xml)
         ff1.to_xml("tmp.xml", overwrite=True)
         ff2 = ForceField("tmp.xml", strict=False)
         if "test_ffstyles" not in xml:
@@ -100,10 +96,10 @@ class TestXMLHandling(BaseTest):
         file_path = "dummy_name.xml"
         with pytest.raises(FileNotFoundError):
             ForceField(file_path)
-        with pytest.raises(IndexError):
+        with pytest.raises(ForceFieldParseError):
             ForceField(get_path("empty_foyer.xml"))
 
-    def test_kb_in_ffutils(self):
+    def test_kb_unit(self):
         xml_path = get_path("ff-example0.xml")
         ff = ForceField(xml_path)
         assert ff

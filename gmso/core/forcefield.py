@@ -3,28 +3,16 @@
 import copy
 import itertools
 import logging
-from collections import ChainMap
 from collections.abc import Iterable
 from pathlib import Path
 
 from lxml import etree
-from pydantic import ValidationError
 
 from gmso.core.element import element_by_symbol
-from gmso.exceptions import GMSOError
 from gmso.utils._constants import FF_TOKENS_SEPARATOR
 from gmso.utils.connectivity import (
     connection_identifier_to_string,
     yield_connection_identifiers,
-)
-from gmso.utils.decorators import deprecate_kwargs
-from gmso.utils.ff_utils import (
-    parse_ff_atomtypes,
-    parse_ff_connection_types,
-    parse_ff_metadata,
-    parse_ff_pairpotential_types,
-    parse_ff_virtual_types,
-    validate,
 )
 from gmso.utils.misc import (
     improper_equivalents_string_identifier,
@@ -75,15 +63,15 @@ class ForceField:
 
     Parameters
     ----------
-    xml_loc : str
-        Path to the forcefield xml. The forcefield xml can be either in Foyer or GMSO style.
-    strict: bool, default=True
-        If true, perform a strict validation of the forcefield XML file
+    xml_loc : str or pathlib.Path, optional
+        Path to a Foyer or GMSO forcefield XML file, a name registered with
+        ``gmso.forcefield_xml.FoyerFFs().register_custom_forcefield``, or the
+        name of a forcefield bundled with Foyer, such as ``"oplsaa"``.
+    strict: bool, default=False
+        For GMSO XML, also check that every atom type or class used by a bonded
+        type is defined in the AtomTypes section
     greedy: bool, default=True
         If True, when using strict mode, fail on the first error/mismatch
-    backend: str, default="forcefield-utilities"
-        Can be "gmso" or "forcefield-utilities". This will define the methods to
-        load the forcefield.
 
     Attributes
     ----------
@@ -106,40 +94,18 @@ class ForceField:
 
     See Also
     --------
-    gmso.ForceField.from_xml
-        A class method to create forcefield object from XML files
+    gmso.forcefield_xml.load_forcefield_xml
+        Function that loads the forcefield XML
     gmso.utils.ff_utils.validate
         Function to validate the gmso XML file
 
     """
 
-    @deprecate_kwargs([("backend", "gmso"), ("backend", "GMSO")])
-    def __init__(
-        self,
-        xml_loc=None,
-        strict=True,
-        greedy=True,
-        backend="forcefield-utilities",
-    ):
+    def __init__(self, xml_loc=None, strict=False, greedy=True):
         if xml_loc is not None:
-            if backend in ["gmso", "GMSO"]:
-                ff = ForceField.from_xml(xml_loc, strict, greedy)
-            elif backend in [
-                "forcefield-utilities",
-                "forcefield_utilities",
-                "ff-utils",
-                "ff_utils",
-                "ffutils",
-            ]:
-                ff = ForceField.xml_from_forcefield_utilities(xml_loc)
+            from gmso.forcefield_xml import load_forcefield_xml
 
-            else:
-                raise (
-                    GMSOError(
-                        "Backend provided does not exist. Please provide one of `'gmso'` or \
-                `'forcefield-utilities'`"
-                    )
-                )
+            ff = load_forcefield_xml(xml_loc, strict=strict, greedy=greedy)
             self.name = ff.name
             self.version = ff.version
             self.atom_types = ff.atom_types
@@ -149,7 +115,6 @@ class ForceField:
             self.improper_types = ff.improper_types
             self.virtual_types = ff.virtual_types
             self.pairpotential_types = ff.pairpotential_types
-            self.potential_groups = ff.potential_groups
             self.scaling_factors = ff.scaling_factors
             self.combining_rule = ff.combining_rule
             self.units = ff.units
@@ -163,7 +128,6 @@ class ForceField:
             self.improper_types = {}
             self.virtual_types = {}
             self.pairpotential_types = {}
-            self.potential_groups = {}
             self.scaling_factors = {}
             self.combining_rule = "geometric"
             self.units = {}
@@ -587,68 +551,23 @@ class ForceField:
                 self.dihedral_types == other.dihedral_types,
                 self.improper_types == other.improper_types,
                 self.pairpotential_types == other.pairpotential_types,
-                self.potential_groups == other.potential_groups,
                 self.scaling_factors == other.scaling_factors,
                 self.combining_rule == other.combining_rule,
                 # self.units == other.units,
             ]
         )
 
-    @classmethod
-    def xml_from_forcefield_utilities(cls, filename):
-        from gmso.exceptions import ForceFieldParseError
-        from gmso.forcefield_xml import FoyerFFs, GMSOFFs
-
-        try:
-            loader = GMSOFFs()
-            ff = loader.load(filename).to_gmso_ff()
-        # Temporarily opt out, pending new forcefield-utilities release
-        except (ForceFieldParseError, FileNotFoundError, ValidationError, IndexError):
-            loader = FoyerFFs()
-            ff = loader.load(filename).to_gmso_ff()
-            ff.units = {  # have to assume foyer units
-                "energy": "kJ",
-                "distance": "nm",
-                "mass": "amu",
-                "charge": "elementary_charge",
-            }
-        return ff
-
-    def to_xml(self, filename, overwrite=False, backend="gmso"):
-        """Get an lxml ElementTree representation of this ForceField
+    def to_xml(self, filename, overwrite=False):
+        """Write this ForceField to a GMSO XML file.
 
         Parameters
         ----------
-        filename: Union[str, pathlib.Path], default=None
+        filename: Union[str, pathlib.Path]
             The filename to write the XML file to
 
         overwrite: bool, default=False
             If True, overwrite an existing file if it exists
-
-        backend: str, default="gmso"
-            Can be "gmso" or "forcefield-utilities". This will define the methods to
-            write the xml.
         """
-        if backend.lower() == "gmso":
-            self._xml_from_gmso(filename, overwrite)
-        elif backend in [
-            "forcefield_utilities",
-            "forcefield-utilities",
-            "ffutils",
-        ]:
-            raise NotImplementedError(
-                "The forcefield utilities module does not have an xml writer as of yet."
-            )
-        else:
-            raise (
-                GMSOError(
-                    "Backend provided does not exist. Please provide one of `'gmso'` or \
-            `'forcefield-utilities'`"
-                )
-            )
-
-    def _xml_from_gmso(self, filename, overwrite=False):
-        """Write out an xml file with GMSO as the backend."""
         ff_el = etree.Element(
             "ForceField",
             attrib={"name": str(self.name), "version": str(self.version)},
@@ -810,180 +729,3 @@ class ForceField:
             xml_declaration=True,
             encoding="utf-8",
         )
-
-    @classmethod
-    def from_xml(cls, xmls_or_etrees, strict=True, greedy=True):
-        """Create a gmso.Forcefield object from XML File(s).
-
-        This class method creates a ForceField object from the reference
-        XML file. This method takes in a single or collection of XML files
-        with information about gmso.AtomTypes, gmso.BondTypes, gmso.AngleTypes
-        , gmso.PairPotentialTypes and gmso.DihedralTypes to create the ForceField object.
-
-        Parameters
-        ----------
-        xmls_or_etrees : Union[str, Iterable[str], etree._ElementTree, Iterable[etree._ElementTree]]
-            The forcefield XML locations or XML Element Trees
-        strict: bool, default=True
-            If true, perform a strict validation of the forcefield XML file
-        greedy: bool, default=True
-            If True, when using strict mode, fail on the first error/mismatch
-
-        Returns
-        -------
-        forcefield : gmso.ForceField
-            A gmso.Forcefield object with a collection of Potential objects
-            created using the information in the XML file
-        """
-
-        if not isinstance(xmls_or_etrees, Iterable) or isinstance(xmls_or_etrees, str):
-            xmls_or_etrees = [xmls_or_etrees]
-
-        should_parse_xml = False
-        if not (
-            all(isinstance(x, str) for x in xmls_or_etrees)
-            or all(isinstance(x, etree._ElementTree) for x in xmls_or_etrees)
-        ):
-            raise TypeError(
-                "Please provide an iterable of strings "
-                "as locations of the XML files "
-                "or equivalent element Trees"
-            )
-
-        if all(isinstance(x, str) for x in xmls_or_etrees):
-            should_parse_xml = True
-
-        versions = []
-        names = []
-        ff_atomtypes_list = []
-        ff_bondtypes_list = []
-        ff_angletypes_list = []
-        ff_dihedraltypes_list = []
-        ff_virtualtypes_list = []
-        ff_pairpotentialtypes_list = []
-
-        atom_types_dict = ChainMap()
-        bond_types_dict = {}
-        angle_types_dict = {}
-        dihedral_types_dict = {}
-        virtual_types_dict = {}
-        improper_types_dict = {}
-        pairpotential_types_dict = {}
-        potential_groups = {}
-
-        for loc_or_etree in set(xmls_or_etrees):
-            validate(loc_or_etree, strict=strict, greedy=greedy)
-            ff_tree = loc_or_etree
-
-            if should_parse_xml:
-                ff_tree = etree.parse(loc_or_etree)
-
-            ff_el = ff_tree.getroot()
-            versions.append(ff_el.attrib["version"])
-            names.append(ff_el.attrib["name"])
-            ff_meta_tree = ff_tree.find("FFMetaData")
-
-            if ff_meta_tree is not None:
-                ff_meta_map = parse_ff_metadata(ff_meta_tree)
-
-            ff_atomtypes_list.extend(ff_tree.findall("AtomTypes"))
-            ff_bondtypes_list.extend(ff_tree.findall("BondTypes"))
-            ff_angletypes_list.extend(ff_tree.findall("AngleTypes"))
-            ff_dihedraltypes_list.extend(ff_tree.findall("DihedralTypes"))
-            ff_virtualtypes_list.extend(ff_tree.findall("VirtualSiteTypes"))
-            ff_pairpotentialtypes_list.extend(ff_tree.findall("PairPotentialTypes"))
-
-        # Consolidate AtomTypes
-        for atom_types in ff_atomtypes_list:
-            this_atom_types_group = parse_ff_atomtypes(atom_types, ff_meta_map)
-            this_atom_group_name = atom_types.attrib.get("name", None)
-            if this_atom_group_name:
-                potential_groups[this_atom_group_name] = this_atom_types_group
-            atom_types_dict.update(this_atom_types_group)
-
-        # Consolidate BondTypes
-        for bond_types in ff_bondtypes_list:
-            this_bond_types_group = parse_ff_connection_types(
-                bond_types, child_tag="BondType"
-            )
-            this_bond_types_group_name = bond_types.attrib.get("name", None)
-
-            if this_bond_types_group_name:
-                potential_groups[this_bond_types_group_name] = this_bond_types_group
-
-            bond_types_dict.update(this_bond_types_group)
-
-        # Consolidate AngleTypes
-        for angle_types in ff_angletypes_list:
-            this_angle_types_group = parse_ff_connection_types(
-                angle_types, child_tag="AngleType"
-            )
-            this_angle_types_group_name = angle_types.attrib.get("name", None)
-
-            if this_angle_types_group_name:
-                potential_groups[this_angle_types_group_name] = this_angle_types_group
-
-            angle_types_dict.update(this_angle_types_group)
-
-        # Consolidate DihedralTypes
-        for dihedral_types in ff_dihedraltypes_list:
-            this_dihedral_types_group = parse_ff_connection_types(
-                dihedral_types, child_tag="DihedralType"
-            )
-            this_improper_types_group = parse_ff_connection_types(
-                dihedral_types, child_tag="ImproperType"
-            )
-            this_group_name = dihedral_types.attrib.get("name", None)
-
-            dihedral_types_dict.update(this_dihedral_types_group)
-            improper_types_dict.update(this_improper_types_group)
-
-            if this_group_name:
-                this_dihedral_types_group.update(this_improper_types_group)
-                potential_groups[this_group_name] = this_dihedral_types_group
-
-        # Consolidate VirtualTypes
-        for virtual_types in ff_virtualtypes_list:
-            this_virtual_types_group = parse_ff_virtual_types(
-                virtual_types, child_tag="VirtualSiteType", ff_meta=ff_meta_map
-            )
-            this_virtual_types_group_name = virtual_types.attrib.get("name", None)
-
-            if this_virtual_types_group_name:
-                potential_groups[this_virtual_types_group_name] = (
-                    this_virtual_types_group
-                )
-
-            virtual_types_dict.update(this_virtual_types_group)
-
-        # Consolidate PairPotentialType
-        for pairpotential_types in ff_pairpotentialtypes_list:
-            this_pairpotential_types_group = parse_ff_pairpotential_types(
-                pairpotential_types
-            )
-            this_pairpotential_types_group_name = pairpotential_types.attrib.get(
-                "name", None
-            )
-
-            if this_pairpotential_types_group_name:
-                potential_groups[this_pairpotential_types_group_name] = (
-                    this_pairpotential_types_group
-                )
-
-            pairpotential_types_dict.update(this_pairpotential_types_group)
-
-        ff = cls()
-        ff.name = names[0]
-        ff.version = versions[0]
-        ff.scaling_factors = ff_meta_map["scaling_factors"]
-        ff.combining_rule = ff_meta_map["combining_rule"]
-        ff.units = ff_meta_map["Units"]
-        ff.atom_types = atom_types_dict.maps[0]
-        ff.bond_types = bond_types_dict
-        ff.angle_types = angle_types_dict
-        ff.dihedral_types = dihedral_types_dict
-        ff.improper_types = improper_types_dict
-        ff.virtual_types = virtual_types_dict
-        ff.pairpotential_types = pairpotential_types_dict
-        ff.potential_groups = potential_groups
-        return ff

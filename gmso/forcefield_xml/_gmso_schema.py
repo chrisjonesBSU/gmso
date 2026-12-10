@@ -6,9 +6,6 @@ import sympy
 import unyt as u
 from pydantic import BaseModel, ConfigDict, Field
 
-# TODO: add custom unyt registry
-from unyt import Unit, UnitRegistry
-
 from gmso import ForceField as GMSOForceField
 from gmso.core.angle_type import AngleType as GMSOAngleType
 from gmso.core.atom_type import AtomType as GMSOAtomType
@@ -25,27 +22,14 @@ from gmso.core.virtual_type import (
     VirtualPotentialType as GMSOVirtualPotentialType,
 )
 from gmso.core.virtual_type import VirtualType as GMSOVirtualType
-from gmso.forcefield_xml.utils import (
-    get_virtual_ntype_or_nclass_attribs,
-    pad_with_wildcards,
-)
+from gmso.exceptions import ForceFieldParseError
 from gmso.utils._constants import FF_TOKENS_SEPARATOR
 from gmso.utils.expression import NullPotentialExpression
 from gmso.utils.ff_utils import _get_member_classes, _get_member_types
+from gmso.utils.misc import reverse_string_identifier
+from gmso.utils.units import GMSO_UnitRegistry
 
-reg = UnitRegistry()
-charge_dim = u.dimensions.current_mks * u.dimensions.time
-elementary_charge_conversion = 1 * u.physical_constants.elementary_charge.value
-reg.add(
-    "elementary_charge",
-    base_value=elementary_charge_conversion,
-    dimensions=charge_dim,
-    tex_repr=r"\rm{e}",
-)
-
-kb_dim = u.dimensions.energy / u.dimensions.temperature
-kb_conversion = 1 * u.physical_constants.boltzmann_constant_mks.value
-reg.add("kb", base_value=kb_conversion, dimensions=kb_dim, tex_repr=r"\rm{kb}")
+reg = GMSO_UnitRegistry.default_reg()
 
 
 def get_identifiers_registry():
@@ -57,22 +41,6 @@ def get_identifiers_registry():
         "ImproperTypes": set(),
         "PairPotentialTypes": set(),
     }
-
-
-def reverse_identifier(identifier: str):
-    bond_tokens = ["~", "-", "=", "#"]
-    outStr = ""
-    currentNode = ""
-    for letter in identifier[::-1]:
-        if letter in bond_tokens:
-            outStr += currentNode[::-1]
-            currentNode = ""
-            outStr += letter  # should be a bond
-        else:
-            currentNode += letter
-    if currentNode:
-        outStr += currentNode[::-1]
-    return outStr
 
 
 def register_identifiers(registry, identifier, for_type="AtomTypes"):
@@ -89,11 +57,11 @@ def register_identifiers(registry, identifier, for_type="AtomTypes"):
     ):
         if isinstance(identifier, str):
             registry.add(identifier)
-            registry.add(reverse_identifier(identifier))
+            registry.add(reverse_string_identifier(identifier))
         else:
             identifierStr = "".join(identifier)
             registry.add(identifierStr)
-            registry.add(reverse_identifier(identifierStr))
+            registry.add(reverse_string_identifier(identifierStr))
     elif for_type == "ImproperTypes":
         if isinstance(identifier, str):
             central, second, third, fourth = re.split(r"(?=[\~\-\=\#])", identifier)
@@ -121,6 +89,49 @@ def indep_vars(expr: str, dependent: frozenset) -> set:
     return sympy.sympify(expr).free_symbols - dependent_symbols
 
 
+def _pad_with_wildcards(input_dictionary, max_len, wildcard="*"):
+    """Replace blank type or class attributes with a wildcard."""
+    types = [f"type{j + 1}" for j in range(max_len)]
+    classes = [f"class{j + 1}" for j in range(max_len)]
+
+    if types[0] in input_dictionary:
+        for type_ in types:
+            value = input_dictionary[type_]
+            if isinstance(value, str) and value.strip() == "":
+                input_dictionary[type_] = wildcard
+
+    elif classes[0] in input_dictionary:
+        for class_ in classes:
+            value = input_dictionary[class_]
+            if isinstance(value, str) and value.strip() == "":
+                input_dictionary[class_] = wildcard
+
+    return input_dictionary
+
+
+def _get_virtual_ntype_or_nclass_attribs(inputDict):
+    """Return classes or types for a virtual type, handling variable length elements."""
+    outDict = {"member_classes": [], "member_types": []}
+    classes_n = []
+    types_n = []
+    for key, val in inputDict.items():
+        if key.startswith("class"):
+            outDict["member_classes"].append(val)
+            classes_n.append(key[5:])
+        elif key.startswith("type"):
+            outDict["member_types"].append(val)
+            types_n.append(key[4:])
+        else:
+            outDict[key] = val
+    outDict["member_classes"] = [
+        x for _, x in sorted(zip(classes_n, outDict["member_classes"]))
+    ]
+    outDict["member_types"] = [
+        x for _, x in sorted(zip(types_n, outDict["member_types"]))
+    ]
+    return outDict
+
+
 class GMSOXMLTag(BaseModel):
     """The Base GMSO XML Class. Used for convience."""
 
@@ -130,14 +141,34 @@ class GMSOXMLTag(BaseModel):
         arbitrary_types_allowed=True,
     )
 
-    def parameters(self, units=None):
+    def parameters(self, units=None, require_all=True):
+        """Return this type's parameters, attaching ``units`` when given.
+
+        Raises
+        ------
+        ForceFieldParseError
+            If a parameter has no ParametersUnitDef in ``units``, or if
+            ``require_all`` is True and a parameter in ``units`` is missing.
+        """
         params = self.children[0]
         params_dict = {}
         for parameter in params.children:
             if units is None:
                 params_dict[parameter.name] = parameter.value
+            elif parameter.name not in units:
+                raise ForceFieldParseError(
+                    f"Parameter {parameter.name} of {getattr(self, 'name', self)} "
+                    f"has no ParametersUnitDef"
+                )
             else:
                 params_dict[parameter.name] = parameter.value * units[parameter.name]
+        if units is not None and require_all:
+            missing = set(units) - set(params_dict)
+            if missing:
+                raise ForceFieldParseError(
+                    f"Parameters {sorted(missing)} are defined in ParametersUnitDef "
+                    f"but missing from {getattr(self, 'name', self)}"
+                )
         return params_dict
 
 
@@ -380,7 +411,7 @@ class BondType(GMSOXMLTag):
     @classmethod
     def load_from_etree(cls, root):
         children = []
-        attribs = pad_with_wildcards(root.attrib, 2)
+        attribs = _pad_with_wildcards(root.attrib, 2)
         for el in root.iterchildren():
             if el.tag == "Parameters":
                 children.append(Parameters.load_from_etree(el))
@@ -543,7 +574,7 @@ class AngleType(GMSOXMLTag):
     @classmethod
     def load_from_etree(cls, root):
         children = []
-        attribs = pad_with_wildcards(root.attrib, 3)
+        attribs = _pad_with_wildcards(root.attrib, 3)
         for el in root.iterchildren():
             if el.tag == "Parameters":
                 children.append(Parameters.load_from_etree(el))
@@ -742,7 +773,7 @@ class TorsionType(GMSOXMLTag):
     @classmethod
     def load_from_etree(cls, root):
         children = []
-        attribs = pad_with_wildcards(root.attrib, 4)
+        attribs = _pad_with_wildcards(root.attrib, 4)
         for el in root.iterchildren():
             if el.tag == "Parameters":
                 children.append(Parameters.load_from_etree(el))
@@ -980,7 +1011,7 @@ class PairPotentialType(GMSOXMLTag):
 
     @classmethod
     def load_from_etree(cls, root):
-        attribs = pad_with_wildcards(root.attrib, 2)
+        attribs = _pad_with_wildcards(root.attrib, 2)
         children = []
         for el in root.iterchildren():
             children.append(Parameters.load_from_etree(el))
@@ -1086,7 +1117,7 @@ class VirtualPotentialType(GMSOXMLTag):
 
     @classmethod
     def load_from_etree(cls, root):
-        attribs = pad_with_wildcards(root.attrib, 2)
+        attribs = _pad_with_wildcards(root.attrib, 2)
         children = []
         for el in root.iterchildren():
             children.append(Parameters.load_from_etree(el))
@@ -1102,7 +1133,7 @@ class VirtualPositionType(GMSOXMLTag):
 
     @classmethod
     def load_from_etree(cls, root):
-        attribs = pad_with_wildcards(root.attrib, 2)
+        attribs = _pad_with_wildcards(root.attrib, 2)
         children = []
         for el in root.iterchildren():
             children.append(Parameters.load_from_etree(el))
@@ -1154,7 +1185,7 @@ class VirtualSiteType(GMSOXMLTag):
 
     @classmethod
     def load_from_etree(cls, root):
-        attribs = get_virtual_ntype_or_nclass_attribs(root.attrib)
+        attribs = _get_virtual_ntype_or_nclass_attribs(root.attrib)
         for el in root.iterchildren():
             if el.tag == "Potential":
                 attribs["virtual_potential"] = VirtualPotentialType.load_from_etree(el)
@@ -1223,7 +1254,9 @@ class VirtualSiteTypes(GMSOXMLChild):
             ):
                 if virtual_type.virtual_potential.children:
                     potentialDict["parameters"] = (
-                        virtual_type.virtual_potential.parameters(units)
+                        virtual_type.virtual_potential.parameters(
+                            units, require_all=False
+                        )
                     )
 
                 potentialDict["independent_variables"] = indep_vars(
@@ -1240,7 +1273,9 @@ class VirtualSiteTypes(GMSOXMLChild):
             if virtual_type.virtual_position and positionDict["expression"] is not None:
                 if virtual_type.virtual_position.children:
                     positionDict["parameters"] = (
-                        virtual_type.virtual_position.parameters(units)
+                        virtual_type.virtual_position.parameters(
+                            units, require_all=False
+                        )
                     )
 
                 positionDict["independent_variables"] = indep_vars(
@@ -1346,7 +1381,7 @@ def source_units(unit):
         attach_unit = u.Unit(unit, registry=reg)
     except u.exceptions.UnitParseError:
         try:
-            attach_unit = Unit("electron_charge", registry=reg)
+            attach_unit = u.Unit("electron_charge", registry=reg)
         except u.exceptions.UnitParseError:
             attach_unit = getattr(u.physical_constants, unit)
     return attach_unit

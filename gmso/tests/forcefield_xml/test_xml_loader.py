@@ -1,8 +1,9 @@
+from importlib.resources import files
+
 import pytest
 from foyer.forcefield import get_available_forcefield_loaders
 
 from gmso.forcefield_xml.loader import FoyerFFs, GMSOFFs
-from gmso.forcefield_xml.utils import get_package_file_path
 from gmso.tests.forcefield_xml.base_test import BaseTest
 from gmso.tests.utils import get_path
 
@@ -45,12 +46,8 @@ class TestXMLLoader(BaseTest):
         with pytest.raises(KeyError):
             foyer_xml_loader["oplsaa"]
 
-    def test_deprecation_warning(self, foyer_xml_loader):
-        with pytest.warns(DeprecationWarning):
-            foyer_xml_loader.load("trappe-ua", rel_to_module=True)
-
     def test_custom_register(self, foyer_xml_loader):
-        xml_path = get_package_file_path("foyer", "tests/files/benzene_lb.xml")
+        xml_path = str(files("foyer") / "tests" / "files" / "benzene_lb.xml")
         foyer_xml_loader.register_custom_forcefield("benzene_lb", xml_path)
         foyer_xml_loader.load("benzene_lb")
         assert "benzene_lb" in foyer_xml_loader.loaded_ffs
@@ -65,6 +62,15 @@ class TestXMLLoader(BaseTest):
 
         assert "benzene_lb" in foyer_xml_loader.loaded_ffs
         assert loaded_id != id(foyer_xml_loader.load("benzene_lb"))
+
+    def test_custom_register_name_with_directory(self, gmso_xml_loader):
+        gmso_xml_loader.register_custom_forcefield(
+            "custom/propanol", get_path("forcefield_xml/propanol_Mie_ua.xml")
+        )
+        assert (
+            gmso_xml_loader.load("custom/propanol")
+            is gmso_xml_loader["custom/propanol"]
+        )
 
     def test_different_loading_entries(self, foyer_xml_loader, gmso_xml_loader):
         assert id(foyer_xml_loader.loaded_ffs) != id(gmso_xml_loader.loaded_ffs)

@@ -5,13 +5,14 @@ import unyt as u
 from sympy import sympify
 
 from gmso.core.forcefield import ForceField
+from gmso.exceptions import ForceFieldParseError
 from gmso.tests.base_test import BaseTest
 from gmso.tests.utils import get_path
 
 parameterized_ffs = ["fullerene.xml", "oplsaa-periodic.xml", "lj.xml"]
 
 
-class TestXMLConversion(BaseTest):
+class TestFoyerXMLLoading(BaseTest):
     @pytest.mark.parametrize("ff", parameterized_ffs)
     def test_from_foyer(self, ff):
         from foyer.tests.utils import get_fn
@@ -153,6 +154,5 @@ class TestXMLConversion(BaseTest):
         assert foyer_rb_torsion.dihedral_types["HC~CT~CT~HC"] is not None
 
     def test_empty_foyer_atomtype(self):
-        with pytest.raises(IndexError):
-            # TODO: need to raise a more descriptive ForceFieldParseError here
+        with pytest.raises(ForceFieldParseError):
             ForceField(get_path("empty_foyer.xml"))

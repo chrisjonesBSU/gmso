@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 import unyt as u
 
-from gmso.forcefield_xml.foyer_schema import AtomTypes, NonBondedForce
+from gmso.forcefield_xml._foyer_schema import AtomTypes, NonBondedForce
 from gmso.forcefield_xml.loader import FoyerFFs
 from gmso.tests.forcefield_xml.base_test import BaseTest
 from gmso.utils._constants import FF_TOKENS_SEPARATOR
